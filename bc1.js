@@ -1,0 +1,220 @@
+// Bass BC1 protocol and session. Commands are `BA <op> <payload>`, replies `AA <op> <payload>`.
+
+export const SERVICE = "53527aa4-29f7-ae11-4e74-997334782568";
+const WRITE = "ee684b1a-1e9b-ed3e-ee55-f894667e92ac";
+const NOTIFY = "654b749c-e37f-ae1f-ebab-40ca133e3690";
+
+const OP = {
+  status: 0x01, battery: 0x02, find: 0x10, firmware: 0x19, button: 0x21, setButton: 0x22,
+  latency: 0x23, setLatency: 0x24, eq: 0x30, setEq: 0x31, bass: 0x53, setBass: 0x54,
+};
+const MIN_PAYLOAD = { [OP.battery]: 4, [OP.firmware]: 5, [OP.button]: 3 };
+const SINGLE_PRESS_SLOT = 3;
+const UNCHANGED = 0xff;
+
+export const CUSTOM_EQ = 0x65;
+export const PRESETS = [
+  { id: 0x00, name: "Baseus Classic", extra: "" },
+  { id: 0x03, name: "Hi-Fi Live", extra: "1801460007000000" },
+  { id: 0x07, name: "Jazz", extra: "f401aa000a000100" },
+  { id: 0x09, name: "Treble Boost", extra: "a00fa0000a000100" },
+  { id: 0x0a, name: "Acoustic", extra: "180141000c000000401f460007000200" },
+  { id: 0x0b, name: "Rock Classic", extra: "5e0196000a000100" },
+];
+// Eight bytes per filter. All presets share these six.
+const SHARED_FILTERS =
+  "c800af0012000000b80b6e000c000100e015500014000100e81c5000190001001027aa002600020032001e000e000000";
+export const ACTIONS = [{ id: 1, name: "Play / Pause" }, { id: 0, name: "None" }];
+
+const fromHex = (hex) => (hex.match(/../g) ?? []).map((byte) => parseInt(byte, 16));
+
+function withTimeout(promise, ms, message) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+/** One connection to the buds. Each setting is read back before it counts as done. */
+export class Session {
+  onBattery = () => {};
+  onLost = () => {};
+  #device;
+  #write;
+  #notify;
+  #pending;
+  #queue = Promise.resolve();
+  #closed = false;
+
+  constructor(device) {
+    this.#device = device;
+  }
+
+  async open() {
+    this.#device.addEventListener("gattserverdisconnected", this.#handleLost);
+    try {
+      await withTimeout(this.#connect(), 15000, "The connection took too long.");
+      return await this.#run(() => this.#readStatus());
+    } catch (error) {
+      this.close();
+      throw error;
+    }
+  }
+
+  async #connect() {
+    const server = await this.#device.gatt.connect();
+    const service = await server.getPrimaryService(SERVICE);
+    this.#write = await service.getCharacteristic(WRITE);
+    this.#notify = await service.getCharacteristic(NOTIFY);
+    this.#notify.addEventListener("characteristicvaluechanged", this.#receive);
+    await this.#notify.startNotifications();
+    if (this.#closed) this.#device.gatt.disconnect(); // It connected after the time limit.
+  }
+
+  close() {
+    if (this.#closed) return;
+    this.#closed = true;
+    this.#device.removeEventListener("gattserverdisconnected", this.#handleLost);
+    this.#notify?.removeEventListener("characteristicvaluechanged", this.#receive);
+    this.#settle(new Error("The earbuds disconnected."));
+    this.#device.gatt.disconnect();
+  }
+
+  #handleLost = () => {
+    if (this.#closed) return;
+    this.close();
+    this.onLost();
+  };
+
+  setEq(preset) {
+    return this.#run(async () => {
+      await this.#acknowledge([OP.setEq, preset.id, ...fromHex(SHARED_FILTERS + preset.extra)]);
+      const [active] = await this.#query([OP.eq], [OP.eq]);
+      confirm(active === preset.id);
+    });
+  }
+
+  setBass(on) {
+    return this.#run(async () => {
+      await this.#acknowledge([OP.setBass, Number(on)]);
+      confirm((await this.#readStatus()).bass === on);
+    });
+  }
+
+  setLatency(on) {
+    return this.#run(async () => {
+      await this.#acknowledge([OP.setLatency, Number(on)]);
+      confirm((await this.#readStatus()).latency === on);
+    });
+  }
+
+  /** `side` is 0 for left and 1 for right. */
+  setButton(side, action) {
+    return this.#run(async () => {
+      const codes = [UNCHANGED, UNCHANGED];
+      codes[side] = action;
+      await this.#acknowledge([OP.setButton, SINGLE_PRESS_SLOT, ...codes]);
+      confirm((await this.#readButtons())[side] === action);
+    });
+  }
+
+  setFindSound(side, on) {
+    return this.#run(() => this.#acknowledge([OP.find, side, Number(on)]));
+  }
+
+  async #readStatus() {
+    const seen = {};
+    const needed = [OP.battery, OP.firmware, OP.eq, OP.bass, OP.latency];
+    await this.#send([OP.status], (op, payload) => {
+      seen[op] = payload;
+      return needed.every((n) => n in seen);
+    });
+    const version = (i) => {
+      const [majorMinor, patch] = seen[OP.firmware].slice(i);
+      return `${majorMinor >> 4}.${majorMinor & 15}.${patch}`;
+    };
+    const [left, right] = [version(1), version(3)];
+    return {
+      battery: readBattery(seen[OP.battery]),
+      firmware: left === right ? left : `L ${left}, R ${right}`,
+      eq: seen[OP.eq][0],
+      bass: seen[OP.bass][0] !== 0,
+      latency: seen[OP.latency][0] !== 0,
+      buttons: await this.#readButtons(),
+    };
+  }
+
+  async #readButtons() {
+    const slot = SINGLE_PRESS_SLOT;
+    return (await this.#query([OP.button, slot], [OP.button, slot])).slice(1, 3);
+  }
+
+  async #acknowledge(command) {
+    const [result] = await this.#query(command, [command[0]]);
+    if (result !== 1) throw new Error("The earbuds rejected the command.");
+  }
+
+  async #query(command, prefix) {
+    let answer;
+    await this.#send(command, (op, payload) => {
+      answer = payload;
+      return prefix.every((byte, i) => [op, ...payload][i] === byte);
+    });
+    return answer;
+  }
+
+  /** Sends a command and passes each reply to `isDone` until it returns true. */
+  async #send(command, isDone) {
+    if (this.#closed) throw new Error("The earbuds disconnected.");
+    const bytes = Uint8Array.from([0xba, ...command]);
+    const reply = new Promise((resolve, reject) => {
+      this.#pending = { isDone, resolve, reject };
+    });
+    const written = this.#write.writeValueWithResponse
+      ? this.#write.writeValueWithResponse(bytes)
+      : this.#write.writeValue(bytes);
+    try {
+      // The reply can arrive before the write call returns.
+      await withTimeout(
+        Promise.all([reply, written]), 4000,
+        "The earbuds did not answer. Another app may be controlling them.");
+    } catch (error) {
+      reply.catch(() => {});
+      this.#pending = undefined;
+      this.#handleLost(); // The link is stale.
+      throw error;
+    }
+  }
+
+  #settle(error) {
+    const pending = this.#pending;
+    this.#pending = undefined;
+    if (error) pending?.reject(error);
+    else pending?.resolve();
+  }
+
+  #receive = (event) => {
+    const { buffer, byteOffset, byteLength } = event.target.value;
+    const [start, op, ...payload] = new Uint8Array(buffer, byteOffset, byteLength);
+    if (start !== 0xaa || payload.length < (MIN_PAYLOAD[op] ?? 1)) return;
+    if (op === OP.battery) this.onBattery(readBattery(payload));
+    if (this.#pending?.isDone(op, payload)) this.#settle();
+  };
+
+  /** Runs operations one at a time. */
+  #run(operation) {
+    const result = this.#queue.then(operation);
+    this.#queue = result.catch(() => {});
+    return result;
+  }
+}
+
+function confirm(applied) {
+  if (!applied) throw new Error("The earbuds did not apply the change.");
+}
+
+/** Percent for [left, right]. A bud in the case reports 0 %, shown here as null. */
+function readBattery(payload) {
+  return [payload[0] || null, payload[2] || null];
+}

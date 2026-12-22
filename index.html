@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="color-scheme" content="light dark">
+<title>BC1 Control</title>
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<main>
+  <h1>Bass BC1</h1>
+
+  <section id="unsupported" hidden>
+    <h2>Open this page in Bluefy</h2>
+    <p>This browser cannot use Bluetooth. On iPhone, install the free Bluefy browser, then open this page in it.</p>
+    <a class="primary" href="https://apps.apple.com/app/id1492822055">Get Bluefy</a>
+    <button type="button" id="copy">Copy page link</button>
+  </section>
+
+  <section id="connect" hidden>
+    <h2 id="connect-title">Connect your earbuds</h2>
+    <p id="problem" role="alert" hidden></p>
+    <p>Take both earbuds out of the case. Close the Baseus app, and any PC app that controls the earbuds.</p>
+    <button type="button" class="primary" id="find-buds">Connect</button>
+    <button type="button" id="find-any">Not in the list? Show all devices</button>
+  </section>
+
+  <div id="controls" hidden>
+    <section class="card battery" aria-label="Battery">
+      <div id="battery-0"><strong></strong><span>Left</span><meter min="0" max="100" low="21" aria-label="Left battery"></meter></div>
+      <div id="battery-1"><strong></strong><span>Right</span><meter min="0" max="100" low="21" aria-label="Right battery"></meter></div>
+    </section>
+
+    <fieldset>
+      <legend>Equalizer</legend>
+      <div class="card" id="eq"></div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Sound</legend>
+      <div class="card">
+        <label>Bass boost<input type="checkbox" class="switch" id="bass"></label>
+        <label>Low latency<input type="checkbox" class="switch" id="latency"></label>
+      </div>
+      <p class="note">Low latency keeps sound in step with games and video.</p>
+    </fieldset>
+
+    <fieldset>
+      <legend>Single press</legend>
+      <div class="card">
+        <label>Left<select id="button-0"></select></label>
+        <label>Right<select id="button-1"></select></label>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Find earbuds</legend>
+      <div class="card">
+        <button type="button" class="row" id="ring-0"></button>
+        <button type="button" class="row" id="ring-1"></button>
+      </div>
+    </fieldset>
+
+    <p class="note">Firmware <span id="firmware"></span></p>
+    <button type="button" id="disconnect">Disconnect</button>
+  </div>
+</main>
+
+<p id="toast" role="alert" hidden></p>
+
+<dialog id="dialog" aria-labelledby="dialog-title">
+  <form method="dialog">
+    <h2 id="dialog-title"></h2>
+    <p id="dialog-text"></p>
+    <button class="primary" value="yes" id="dialog-yes"></button>
+    <button value="no">Cancel</button>
+  </form>
+</dialog>
+</body>
+</html>
