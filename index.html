@@ -7,8 +7,8 @@
 <meta name="color-scheme" content="light dark">
 <title>BC1 Control</title>
 <link rel="icon" href="icon.png">
-<link rel="stylesheet" href="style.css">
-<script type="module" src="app.js"></script>
+<link rel="stylesheet" href="style.css?v=2">
+<script type="module" src="app.js?v=2"></script>
 </head>
 <body>
 <main>
@@ -68,6 +68,12 @@
     <p class="note">Firmware <span id="firmware"></span></p>
     <button type="button" id="disconnect">Disconnect</button>
   </div>
+
+  <details id="log">
+    <summary>Connection log (version 2)</summary>
+    <textarea id="log-text" readonly rows="10" aria-label="Connection log"></textarea>
+    <button type="button" id="copy-log">Copy log</button>
+  </details>
 </main>
 
 <p id="toast" role="alert" hidden></p>

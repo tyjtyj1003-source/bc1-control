@@ -1,4 +1,4 @@
-import { ACTIONS, CUSTOM_EQ, PRESETS, SERVICE, Session } from "./bc1.js";
+import { ACTIONS, CUSTOM_EQ, PRESETS, SERVICE, Session, logText } from "./bc1.js?v=2";
 
 const RING_MS = 10000;
 const SIDES = ["left", "right"];
@@ -245,13 +245,19 @@ $("find-buds").addEventListener("click", () => {
 });
 $("find-any").addEventListener("click", () => choose({ acceptAllDevices: true }));
 $("disconnect").addEventListener("click", () => release(false));
-$("copy").addEventListener("click", async () => {
+async function copy(text, done) {
   try {
-    await navigator.clipboard.writeText(location.href);
-    toast("Link copied.");
+    await navigator.clipboard.writeText(text);
+    toast(done);
   } catch {
-    toast(location.href);
+    toast("Copy failed. Press and hold the text to copy it.");
   }
+}
+$("copy").addEventListener("click", () => copy(location.href, "Link copied."));
+$("log").addEventListener("toggle", () => { $("log-text").value = logText(); });
+$("copy-log").addEventListener("click", () => {
+  $("log-text").value = logText();
+  copy(logText(), "Log copied.");
 });
 
 render();

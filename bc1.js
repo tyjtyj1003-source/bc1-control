@@ -26,6 +26,21 @@ const SHARED_FILTERS =
   "c800af0012000000b80b6e000c000100e015500014000100e81c5000190001001027aa002600020032001e000e000000";
 export const ACTIONS = [{ id: 1, name: "Play / Pause" }, { id: 0, name: "None" }];
 
+// Recent traffic, so that a user can report a problem.
+const log = [];
+export const logText = () => log.join("\n");
+export function note(text) {
+  log.push(`${new Date().toISOString().slice(11, 23)} ${text}`);
+  if (log.length > 400) log.shift();
+}
+function noteFrame(direction, bytes) {
+  // Frame 12 holds the Bluetooth address of the buds.
+  const shown = bytes[1] === 0x12 ? bytes.slice(0, 2) : bytes;
+  note(direction + " " + Array.from(shown, (b) => b.toString(16).padStart(2, "0")).join(""));
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const onOff = (on) => (on ? "on" : "off");
 const fromHex = (hex) => (hex.match(/../g) ?? []).map((byte) => parseInt(byte, 16));
 
 function withTimeout(promise, ms, message) {
@@ -90,22 +105,22 @@ export class Session {
   setEq(preset) {
     return this.#run(async () => {
       await this.#acknowledge([OP.setEq, preset.id, ...fromHex(SHARED_FILTERS + preset.extra)]);
-      const [active] = await this.#query([OP.eq], [OP.eq]);
-      confirm(active === preset.id);
+      await this.#confirm("EQ", preset.id, async () => (await this.#query([OP.eq], [OP.eq]))[0]);
     });
   }
 
   setBass(on) {
     return this.#run(async () => {
       await this.#acknowledge([OP.setBass, Number(on)]);
-      confirm((await this.#readStatus()).bass === on);
+      await this.#confirm("Bass boost", onOff(on), async () => onOff((await this.#readStatus()).bass));
     });
   }
 
   setLatency(on) {
     return this.#run(async () => {
       await this.#acknowledge([OP.setLatency, Number(on)]);
-      confirm((await this.#readStatus()).latency === on);
+      await this.#confirm(
+        "Low latency", onOff(on), async () => onOff((await this.#readStatus()).latency));
     });
   }
 
@@ -115,12 +130,24 @@ export class Session {
       const codes = [UNCHANGED, UNCHANGED];
       codes[side] = action;
       await this.#acknowledge([OP.setButton, SINGLE_PRESS_SLOT, ...codes]);
-      confirm((await this.#readButtons())[side] === action);
+      await this.#confirm("Button", action, async () => (await this.#readButtons())[side]);
     });
   }
 
   setFindSound(side, on) {
     return this.#run(() => this.#acknowledge([OP.find, side, Number(on)]));
+  }
+
+  /** The buds acknowledge a setting before they report it, so read it several times. */
+  async #confirm(what, wanted, read) {
+    let actual;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      if (attempt) await sleep(400);
+      actual = await read();
+      if (actual === wanted) return;
+    }
+    note(`! ${what}: wanted ${wanted}, reported ${actual}`);
+    throw new Error(`${what} did not change. The earbuds still report ${actual}.`);
   }
 
   async #readStatus() {
@@ -168,6 +195,7 @@ export class Session {
   async #send(command, isDone) {
     if (this.#closed) throw new Error("The earbuds disconnected.");
     const bytes = Uint8Array.from([0xba, ...command]);
+    noteFrame(">", bytes);
     const reply = new Promise((resolve, reject) => {
       this.#pending = { isDone, resolve, reject };
     });
@@ -180,6 +208,7 @@ export class Session {
         Promise.all([reply, written]), 4000,
         "The earbuds did not answer. Another app may be controlling them.");
     } catch (error) {
+      note(`! ${error.message}`);
       reply.catch(() => {});
       this.#pending = undefined;
       this.#handleLost(); // The link is stale.
@@ -196,7 +225,9 @@ export class Session {
 
   #receive = (event) => {
     const { buffer, byteOffset, byteLength } = event.target.value;
-    const [start, op, ...payload] = new Uint8Array(buffer, byteOffset, byteLength);
+    const bytes = new Uint8Array(buffer, byteOffset, byteLength);
+    noteFrame("<", bytes);
+    const [start, op, ...payload] = bytes;
     if (start !== 0xaa || payload.length < (MIN_PAYLOAD[op] ?? 1)) return;
     if (op === OP.battery) this.onBattery(readBattery(payload));
     if (this.#pending?.isDone(op, payload)) this.#settle();
@@ -208,10 +239,6 @@ export class Session {
     this.#queue = result.catch(() => {});
     return result;
   }
-}
-
-function confirm(applied) {
-  if (!applied) throw new Error("The earbuds did not apply the change.");
 }
 
 /** Percent for [left, right]. A bud in the case reports 0 %, shown here as null. */
