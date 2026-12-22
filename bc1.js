@@ -23,8 +23,15 @@ export const PRESETS = [
 // Eight bytes per filter. All presets share these six.
 const SHARED_FILTERS =
   "c800af0012000000b80b6e000c000100e015500014000100e81c5000190001001027aa002600020032001e000e000000";
-// Slot 3 and actions 0 and 1 were captured on the BC1. The others come from the Bass BP1 Ultra, and
-// they agree with the values that a BC1 reports.
+// The custom EQ replaces all filters. The buds report that it is active, but not its curve.
+export const EQ_BANDS = [100, 200, 400, 800, 1000, 3000, 6000, 10000]; // Hz
+export const EQ_LIMIT = 6; // dB
+const u16 = (value) => [value & 0xff, value >> 8];
+// Per filter: frequency, 120 + 10 x gain, 10 x Q, type.
+const customFilters = (gains) => EQ_BANDS.flatMap(
+  (hz, i) => [hz, 120 + 10 * gains[i], 10, 1].flatMap(u16));
+
+// Codes from the Bass BP1 Ultra, confirmed on a real BC1.
 export const GESTURES = [
   { slot: 3, name: "Single press" },
   { slot: 0, name: "Double press" },
@@ -125,10 +132,13 @@ export class Session {
     return this.#run(() => this.#readStatus());
   }
 
-  setEq(preset) {
+  /** `gains` holds one whole number of dB per band. Only the custom EQ uses it. */
+  setEq(id, gains) {
+    const filters = id === CUSTOM_EQ ? customFilters(gains)
+      : fromHex(SHARED_FILTERS + PRESETS.find((preset) => preset.id === id).extra);
     return this.#run(async () => {
-      await this.#acknowledge([OP.setEq, preset.id, ...fromHex(SHARED_FILTERS + preset.extra)]);
-      await this.#confirm("EQ", preset.id, async () => (await this.#query([OP.eq], [OP.eq]))[0]);
+      await this.#acknowledge([OP.setEq, id, ...filters]);
+      await this.#confirm("EQ", id, async () => (await this.#query([OP.eq], [OP.eq]))[0]);
     });
   }
 

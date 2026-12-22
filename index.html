@@ -7,8 +7,8 @@
 <meta name="color-scheme" content="light dark">
 <title>BC1 Control</title>
 <link rel="icon" href="icon.png">
-<link rel="stylesheet" href="style.css?v=3">
-<script type="module" src="app.js?v=3"></script>
+<link rel="stylesheet" href="style.css?v=4">
+<script type="module" src="app.js?v=4"></script>
 </head>
 <body>
 <main>
@@ -47,6 +47,13 @@
     </fieldset>
 
     <fieldset>
+      <legend>Custom EQ</legend>
+      <div class="card" id="bands"></div>
+      <button type="button" class="primary" id="apply-eq">Apply custom EQ</button>
+      <button type="button" id="flat-eq">Set all to 0</button>
+    </fieldset>
+
+    <fieldset>
       <legend>Sound</legend>
       <div class="card">
         <label>Bass boost<input type="checkbox" class="switch" id="bass"></label>
@@ -73,7 +80,7 @@
   </div>
 
   <details id="log">
-    <summary>Connection log (version 3)</summary>
+    <summary>Connection log (version 4)</summary>
     <textarea id="log-text" readonly rows="10" aria-label="Connection log"></textarea>
     <button type="button" id="copy-log">Copy log</button>
   </details>

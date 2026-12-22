@@ -16,19 +16,21 @@ It also works in Chrome and Edge on a computer with Bluetooth.
 
 - Shows battery and firmware.
 - Sets the EQ preset, bass boost and low latency.
+- Sets a custom EQ: 8 bands from 100 Hz to 10 kHz, from -6 to +6 dB.
 - Applies a scene (Music, Game or Calls) with one tap. You can save your own settings to a scene.
 - Sets the action for single press, double press, triple press, and press and hold, per earbud.
 - Plays a sound to find an earbud.
 
-It releases the earbuds when you leave the page. A preset replaces a custom EQ, and only the Baseus
-app can select the custom EQ again.
+It releases the earbuds when you leave the page. It cannot read a custom EQ from the earbuds. Write
+down the values of a custom EQ from the Baseus app before you replace it.
 
 ## Privacy
 
-The page has no server and no tracking. It stores only your scenes, in your browser. Its security policy blocks network requests from
-its code. Bluetooth works only after you select your earbuds.
+The page has no server and no tracking. It stores only your scenes and your custom EQ, in
+your browser. Its security policy blocks network requests from its code. Bluetooth works only after you select your earbuds.
 
 ## Credits
 
-The protocol comes from [baseus-desktop](https://github.com/elaxptr/baseus-desktop). See
+The protocol comes from [baseus-desktop](https://github.com/elaxptr/baseus-desktop). The custom EQ
+bands were found with the notes of [PairFree](https://github.com/Omega-Destroyer/PairFree). See
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). This project has no link to Baseus.

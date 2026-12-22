@@ -1,6 +1,6 @@
 import {
-  ACTIONS, CUSTOM_EQ, GESTURES, PRESETS, SERVICE, Session, logText,
-} from "./bc1.js?v=3";
+  ACTIONS, CUSTOM_EQ, EQ_BANDS, EQ_LIMIT, GESTURES, PRESETS, SERVICE, Session, logText,
+} from "./bc1.js?v=4";
 
 const RING_MS = 10000;
 const SIDES = ["left", "right"];
@@ -51,7 +51,46 @@ for (const { slot, name } of GESTURES) {
   $("gestures").append(row);
 }
 
-// Scenes. Only these are stored, and only in this browser.
+// The scenes and the custom EQ are stored, only in this browser.
+
+function load(key) {
+  try {
+    return JSON.parse(localStorage.getItem(key)) ?? undefined;
+  } catch {
+    return undefined; // No storage, or damaged data.
+  }
+}
+function save(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const isCurve = (gains) => Array.isArray(gains) && gains.length === EQ_BANDS.length
+  && gains.every((gain) => Number.isInteger(gain) && Math.abs(gain) <= EQ_LIMIT);
+const sameCurve = (a, b) => String(a) === String(b);
+
+// The last custom EQ that this page sent. The buds cannot report one that came from elsewhere.
+let curve = load("custom-eq");
+if (!isCurve(curve)) curve = undefined;
+
+const sliders = EQ_BANDS.map((hz) => {
+  const label = document.createElement("label");
+  const input = Object.assign(document.createElement("input"), {
+    type: "range", min: -EQ_LIMIT, max: EQ_LIMIT, step: 1,
+  });
+  input.addEventListener("input", render);
+  label.append(hz < 1000 ? `${hz} Hz` : `${hz / 1000} kHz`, input, document.createElement("output"));
+  $("bands").append(label);
+  return input;
+});
+const sliderGains = () => sliders.map((slider) => slider.valueAsNumber);
+const showCurve = (gains) => sliders.forEach((slider, i) => { slider.value = gains[i]; });
+const FLAT = EQ_BANDS.map(() => 0);
+showCurve(curve ?? FLAT);
 
 const SCENES = {
   Music: { eq: 0x03, bass: true, latency: false },
@@ -60,20 +99,13 @@ const SCENES = {
 };
 const presetName = (id) => PRESETS.find((preset) => preset.id === id)?.name;
 
-function loadScenes() {
-  try {
-    const saved = JSON.parse(localStorage.getItem("scenes")) ?? {};
-    for (const name of Object.keys(SCENES)) {
-      const { eq, bass, latency } = saved[name] ?? {};
-      if (presetName(eq) && typeof bass === "boolean" && typeof latency === "boolean") {
-        SCENES[name] = { eq, bass, latency };
-      }
-    }
-  } catch {
-    // No storage, or damaged data: keep the defaults.
+for (const name of Object.keys(SCENES)) {
+  const { eq, gains, bass, latency } = load("scenes")?.[name] ?? {};
+  const validEq = eq === CUSTOM_EQ ? isCurve(gains) : presetName(eq);
+  if (validEq && typeof bass === "boolean" && typeof latency === "boolean") {
+    SCENES[name] = { eq, gains, bass, latency };
   }
 }
-loadScenes();
 
 for (const name of Object.keys(SCENES)) {
   const row = Object.assign(document.createElement("button"), {
@@ -90,9 +122,10 @@ for (const name of Object.keys(SCENES)) {
 }
 
 const describe = ({ eq, bass, latency }) => [
-  presetName(eq), `bass boost ${bass ? "on" : "off"}`, `low latency ${latency ? "on" : "off"}`,
+  presetName(eq) ?? "Custom EQ", `bass boost ${bass ? "on" : "off"}`, `low latency ${latency ? "on" : "off"}`,
 ].join(", ");
-const isActive = (scene) => ["eq", "bass", "latency"].every((key) => scene[key] === status[key]);
+const isActive = (scene) => ["eq", "bass", "latency"].every((key) => scene[key] === status[key])
+  && (scene.eq !== CUSTOM_EQ || sameCurve(scene.gains, curve));
 
 function render() {
   const supported = Boolean(navigator.bluetooth);
@@ -108,12 +141,19 @@ function render() {
     box.querySelector("strong").textContent = percent === null ? "In case" : `${percent}%`;
     box.querySelector("meter").value = percent ?? 0;
   });
-  customRow.hidden = PRESETS.some((preset) => preset.id === status.eq);
-  customRow.firstChild.textContent = status.eq === CUSTOM_EQ ? "Custom" : "Unknown";
+  const isPreset = Boolean(presetName(status.eq));
+  customRow.hidden = isPreset && !curve;
+  customRow.firstChild.textContent = isPreset || status.eq === CUSTOM_EQ ? "Custom" : "Unknown";
   for (const input of $("eq").querySelectorAll("input")) {
     input.checked = input === customRow.control
-      ? !customRow.hidden : Number(input.value) === status.eq;
+      ? !isPreset : Number(input.value) === status.eq;
   }
+  for (const slider of sliders) {
+    const gain = slider.valueAsNumber;
+    slider.nextSibling.value = `${gain > 0 ? "+" : ""}${gain} dB`.replace("-", "\u2212");
+  }
+  $("apply-eq").disabled = applying
+    || (status.eq === CUSTOM_EQ && sameCurve(sliderGains(), curve));
   $("bass").checked = status.bass;
   $("latency").checked = status.latency;
   for (const { slot } of GESTURES) {
@@ -246,16 +286,48 @@ async function change(target, key, value, operation) {
   render();
 }
 
-const confirmReplace = (yes) => ask(
-  "Replace your custom EQ?", "Only the Baseus app can select the custom EQ again.", yes);
+/** Asks first if the buds hold a custom EQ that this page did not send, so cannot restore. */
+const mayReplace = async (yes) => status.eq !== CUSTOM_EQ || Boolean(curve) || ask(
+  "Replace your custom EQ?",
+  "This page cannot read the custom EQ from the earbuds. Only the Baseus app can set it again.", yes);
+
+/** Custom EQ: always sent, because the buds report the same state for every curve. */
+async function setEq(target, eq, gains) {
+  if (eq !== CUSTOM_EQ) return change(target, "eq", eq, (s) => s.setEq(eq));
+  const old = target.eq;
+  target.eq = eq;
+  render();
+  try {
+    await session.setEq(eq, gains);
+    curve = gains;
+    showCurve(gains);
+    if (!save("custom-eq", gains)) toast("This browser blocks storage. It will forget this EQ.");
+  } catch (error) {
+    if (target.eq === eq) target.eq = old;
+    toast(error.message);
+  }
+  render();
+}
+
+$("apply-eq").addEventListener("click", async () => {
+  const gains = sliderGains();
+  if (!(await mayReplace("Replace it")) || !status || applying) return;
+  applying = true; // One at a time, so that the saved curve is the last one sent.
+  await setEq(status, CUSTOM_EQ, gains);
+  applying = false;
+  render();
+});
+$("flat-eq").addEventListener("click", () => {
+  showCurve(FLAT);
+  render();
+});
 
 $("eq").addEventListener("change", async (event) => {
-  const preset = PRESETS.find(({ id }) => id === Number(event.target.value));
-  const isCustom = status.eq === CUSTOM_EQ;
+  const id = Number(event.target.value);
   render(); // Keep the tick on the old value until the user confirms.
-  if (!preset) return;
-  if (isCustom && !(await confirmReplace(`Use ${preset.name}`))) return;
-  if (status) change(status, "eq", preset.id, (s) => s.setEq(preset));
+  if (applying || (id === CUSTOM_EQ && !curve)) return;
+  if (!(await mayReplace(`Use ${presetName(id)}`))) return;
+  if (status) setEq(status, id, curve);
 });
 $("bass").addEventListener("change", ({ target }) => {
   change(status, "bass", target.checked, (s) => s.setBass(target.checked));
@@ -265,13 +337,12 @@ $("latency").addEventListener("change", ({ target }) => {
 });
 
 async function applyScene(name) {
-  if (status.eq === CUSTOM_EQ && !(await confirmReplace(`Use ${name}`))) return;
+  if (!(await mayReplace(`Use ${name}`))) return;
   if (!status || applying) return;
   applying = true;
   const target = status; // A new connection makes a new object.
-  const { eq, bass, latency } = SCENES[name];
-  const preset = PRESETS.find(({ id }) => id === eq);
-  await change(target, "eq", eq, (s) => s.setEq(preset));
+  const { eq, gains, bass, latency } = SCENES[name];
+  await setEq(target, eq, gains);
   if (status === target) await change(target, "bass", bass, (s) => s.setBass(bass));
   if (status === target) await change(target, "latency", latency, (s) => s.setLatency(latency));
   if (status === target) {
@@ -286,9 +357,11 @@ async function applyScene(name) {
   render();
 }
 
+const canSaveScene = () => presetName(status.eq) || (status.eq === CUSTOM_EQ && curve);
+
 $("save-scene").addEventListener("click", () => {
-  if (!presetName(status.eq)) {
-    toast("Select an EQ preset first. A scene cannot hold a custom EQ.");
+  if (!canSaveScene()) {
+    toast("This page cannot read your current EQ. Select a preset or apply a custom EQ first.");
     return;
   }
   $("save-text").textContent = `${describe(status)}. This replaces the settings of the scene.`;
@@ -297,15 +370,12 @@ $("save-scene").addEventListener("click", () => {
 });
 $("save-dialog").addEventListener("close", () => {
   const name = $("save-dialog").returnValue;
-  if (!name || !status || !presetName(status.eq)) return;
-  SCENES[name] = { eq: status.eq, bass: status.bass, latency: status.latency };
+  if (!name || !status || !canSaveScene()) return;
+  const { eq, bass, latency } = status;
+  SCENES[name] = { eq, gains: eq === CUSTOM_EQ ? curve : undefined, bass, latency };
   render();
-  try {
-    localStorage.setItem("scenes", JSON.stringify(SCENES));
-    toast(`${name} saved.`);
-  } catch {
-    toast(`${name} saved until you close the page. This browser blocks storage.`);
-  }
+  toast(save("scenes", SCENES) ? `${name} saved.`
+    : `${name} saved until you close the page. This browser blocks storage.`);
 });
 
 // Find sound
