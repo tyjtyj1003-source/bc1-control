@@ -1,4 +1,6 @@
-import { ACTIONS, CUSTOM_EQ, PRESETS, SERVICE, Session, logText } from "./bc1.js?v=2";
+import {
+  ACTIONS, CUSTOM_EQ, GESTURES, PRESETS, SERVICE, Session, logText,
+} from "./bc1.js?v=3";
 
 const RING_MS = 10000;
 const SIDES = ["left", "right"];
@@ -10,6 +12,7 @@ let status; // Present only while connected.
 let busy = false;
 let ring; // { side, stop, finished }
 let resumeWhenVisible = false;
+let applying = false; // A scene is being applied.
 
 // Build the repeated controls.
 
@@ -24,6 +27,72 @@ function eqRow(id, name) {
 }
 const customRow = eqRow(CUSTOM_EQ, "Custom");
 PRESETS.forEach((preset) => eqRow(preset.id, preset.name));
+
+function gestureSelect(slot, gesture, side) {
+  const select = document.createElement("select");
+  select.id = `button-${slot}-${side}`;
+  select.setAttribute("aria-label", `${gesture}, ${SIDES[side]}`);
+  select.append(...ACTIONS.map(({ id, name }) => new Option(name, id)));
+  select.addEventListener("change", () => {
+    const code = Number(select.value);
+    if (!ACTIONS.some(({ id }) => id === code)) return;
+    change(status.buttons[slot], side, code, (s) => s.setButton(slot, side, code));
+  });
+  const label = document.createElement("label");
+  label.append(side ? "R" : "L", select);
+  return label;
+}
+for (const { slot, name } of GESTURES) {
+  const row = document.createElement("div");
+  const pair = document.createElement("div");
+  row.className = "gesture";
+  pair.append(gestureSelect(slot, name, 0), gestureSelect(slot, name, 1));
+  row.append(name, pair);
+  $("gestures").append(row);
+}
+
+// Scenes. Only these are stored, and only in this browser.
+
+const SCENES = {
+  Music: { eq: 0x03, bass: true, latency: false },
+  Game: { eq: 0x00, bass: true, latency: true },
+  Calls: { eq: 0x09, bass: false, latency: false },
+};
+const presetName = (id) => PRESETS.find((preset) => preset.id === id)?.name;
+
+function loadScenes() {
+  try {
+    const saved = JSON.parse(localStorage.getItem("scenes")) ?? {};
+    for (const name of Object.keys(SCENES)) {
+      const { eq, bass, latency } = saved[name] ?? {};
+      if (presetName(eq) && typeof bass === "boolean" && typeof latency === "boolean") {
+        SCENES[name] = { eq, bass, latency };
+      }
+    }
+  } catch {
+    // No storage, or damaged data: keep the defaults.
+  }
+}
+loadScenes();
+
+for (const name of Object.keys(SCENES)) {
+  const row = Object.assign(document.createElement("button"), {
+    type: "button", className: "row scene", id: `scene-${name}`,
+  });
+  const text = document.createElement("span");
+  text.append(name, document.createElement("small"));
+  row.append(text);
+  row.addEventListener("click", () => applyScene(name));
+  $("scenes").append(row);
+  $("save-choices").append(Object.assign(document.createElement("button"), {
+    className: "primary", value: name, textContent: name,
+  }));
+}
+
+const describe = ({ eq, bass, latency }) => [
+  presetName(eq), `bass boost ${bass ? "on" : "off"}`, `low latency ${latency ? "on" : "off"}`,
+].join(", ");
+const isActive = (scene) => ["eq", "bass", "latency"].every((key) => scene[key] === status[key]);
 
 function render() {
   const supported = Boolean(navigator.bluetooth);
@@ -47,12 +116,22 @@ function render() {
   }
   $("bass").checked = status.bass;
   $("latency").checked = status.latency;
-  status.buttons.forEach((code, side) => {
-    const known = ACTIONS.some((action) => action.id === code);
-    const choices = known ? ACTIONS : [...ACTIONS, { id: code, name: "Other" }];
-    $(`button-${side}`).replaceChildren(
-      ...choices.map(({ id, name }) => new Option(name, id, false, id === code)));
-  });
+  for (const { slot } of GESTURES) {
+    status.buttons[slot].forEach((code, side) => {
+      const select = $(`button-${slot}-${side}`);
+      select.value = code;
+      if (select.value !== String(code)) { // An action that this page does not know.
+        select.add(new Option("Other", code));
+        select.value = code;
+      }
+    });
+  }
+  for (const [name, scene] of Object.entries(SCENES)) {
+    const row = $(`scene-${name}`);
+    row.querySelector("small").textContent = describe(scene);
+    row.setAttribute("aria-pressed", isActive(scene));
+    row.disabled = applying;
+  }
   SIDES.forEach((name, side) => {
     const button = $(`ring-${side}`);
     button.textContent = ring?.side === side ? "Stop sound" : `Play sound on ${name}`;
@@ -167,14 +246,15 @@ async function change(target, key, value, operation) {
   render();
 }
 
+const confirmReplace = (yes) => ask(
+  "Replace your custom EQ?", "Only the Baseus app can select the custom EQ again.", yes);
+
 $("eq").addEventListener("change", async (event) => {
   const preset = PRESETS.find(({ id }) => id === Number(event.target.value));
   const isCustom = status.eq === CUSTOM_EQ;
   render(); // Keep the tick on the old value until the user confirms.
   if (!preset) return;
-  if (isCustom && !(await ask(
-    "Replace your custom EQ?", "Only the Baseus app can select the custom EQ again.",
-    `Use ${preset.name}`))) return;
+  if (isCustom && !(await confirmReplace(`Use ${preset.name}`))) return;
   if (status) change(status, "eq", preset.id, (s) => s.setEq(preset));
 });
 $("bass").addEventListener("change", ({ target }) => {
@@ -183,12 +263,49 @@ $("bass").addEventListener("change", ({ target }) => {
 $("latency").addEventListener("change", ({ target }) => {
   change(status, "latency", target.checked, (s) => s.setLatency(target.checked));
 });
-SIDES.forEach((_, side) => {
-  $(`button-${side}`).addEventListener("change", ({ target }) => {
-    const code = Number(target.value);
-    if (!ACTIONS.some(({ id }) => id === code)) return;
-    change(status.buttons, side, code, (s) => s.setButton(side, code));
-  });
+
+async function applyScene(name) {
+  if (status.eq === CUSTOM_EQ && !(await confirmReplace(`Use ${name}`))) return;
+  if (!status || applying) return;
+  applying = true;
+  const target = status; // A new connection makes a new object.
+  const { eq, bass, latency } = SCENES[name];
+  const preset = PRESETS.find(({ id }) => id === eq);
+  await change(target, "eq", eq, (s) => s.setEq(preset));
+  if (status === target) await change(target, "bass", bass, (s) => s.setBass(bass));
+  if (status === target) await change(target, "latency", latency, (s) => s.setLatency(latency));
+  if (status === target) {
+    // One setting could change another, so show what the buds report at the end.
+    try {
+      Object.assign(target, await session.refresh());
+    } catch (error) {
+      toast(error.message);
+    }
+  }
+  applying = false;
+  render();
+}
+
+$("save-scene").addEventListener("click", () => {
+  if (!presetName(status.eq)) {
+    toast("Select an EQ preset first. A scene cannot hold a custom EQ.");
+    return;
+  }
+  $("save-text").textContent = `${describe(status)}. This replaces the settings of the scene.`;
+  $("save-dialog").returnValue = "";
+  $("save-dialog").showModal();
+});
+$("save-dialog").addEventListener("close", () => {
+  const name = $("save-dialog").returnValue;
+  if (!name || !status || !presetName(status.eq)) return;
+  SCENES[name] = { eq: status.eq, bass: status.bass, latency: status.latency };
+  render();
+  try {
+    localStorage.setItem("scenes", JSON.stringify(SCENES));
+    toast(`${name} saved.`);
+  } catch {
+    toast(`${name} saved until you close the page. This browser blocks storage.`);
+  }
 });
 
 // Find sound

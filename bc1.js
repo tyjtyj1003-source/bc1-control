@@ -9,7 +9,6 @@ const OP = {
   latency: 0x23, setLatency: 0x24, eq: 0x30, setEq: 0x31, bass: 0x53, setBass: 0x54,
 };
 const MIN_PAYLOAD = { [OP.battery]: 4, [OP.firmware]: 5, [OP.button]: 3 };
-const SINGLE_PRESS_SLOT = 3;
 const UNCHANGED = 0xff;
 
 export const CUSTOM_EQ = 0x65;
@@ -24,7 +23,22 @@ export const PRESETS = [
 // Eight bytes per filter. All presets share these six.
 const SHARED_FILTERS =
   "c800af0012000000b80b6e000c000100e015500014000100e81c5000190001001027aa002600020032001e000e000000";
-export const ACTIONS = [{ id: 1, name: "Play / Pause" }, { id: 0, name: "None" }];
+// Slot 3 and actions 0 and 1 were captured on the BC1. The others come from the Bass BP1 Ultra, and
+// they agree with the values that a BC1 reports.
+export const GESTURES = [
+  { slot: 3, name: "Single press" },
+  { slot: 0, name: "Double press" },
+  { slot: 1, name: "Triple press" },
+  { slot: 2, name: "Press and hold" },
+];
+export const ACTIONS = [
+  { id: 0x01, name: "Play / Pause" },
+  { id: 0x03, name: "Next" },
+  { id: 0x02, name: "Previous" },
+  { id: 0x0b, name: "Volume up" },
+  { id: 0x0c, name: "Volume down" },
+  { id: 0x00, name: "None" },
+];
 
 // Recent traffic, so that a user can report a problem.
 const log = [];
@@ -70,7 +84,11 @@ export class Session {
     this.#device.addEventListener("gattserverdisconnected", this.#handleLost);
     try {
       await withTimeout(this.#connect(), 15000, "The connection took too long.");
-      return await this.#run(() => this.#readStatus());
+      return await this.#run(async () => {
+        const status = { ...(await this.#readStatus()), buttons: [] };
+        for (const { slot } of GESTURES) status.buttons[slot] = await this.#readButtons(slot);
+        return status;
+      });
     } catch (error) {
       this.close();
       throw error;
@@ -102,6 +120,11 @@ export class Session {
     this.onLost();
   };
 
+  /** Reads everything except the button actions. */
+  refresh() {
+    return this.#run(() => this.#readStatus());
+  }
+
   setEq(preset) {
     return this.#run(async () => {
       await this.#acknowledge([OP.setEq, preset.id, ...fromHex(SHARED_FILTERS + preset.extra)]);
@@ -125,12 +148,12 @@ export class Session {
   }
 
   /** `side` is 0 for left and 1 for right. */
-  setButton(side, action) {
+  setButton(slot, side, action) {
     return this.#run(async () => {
       const codes = [UNCHANGED, UNCHANGED];
       codes[side] = action;
-      await this.#acknowledge([OP.setButton, SINGLE_PRESS_SLOT, ...codes]);
-      await this.#confirm("Button", action, async () => (await this.#readButtons())[side]);
+      await this.#acknowledge([OP.setButton, slot, ...codes]);
+      await this.#confirm("Button", action, async () => (await this.#readButtons(slot))[side]);
     });
   }
 
@@ -168,12 +191,11 @@ export class Session {
       eq: seen[OP.eq][0],
       bass: seen[OP.bass][0] !== 0,
       latency: seen[OP.latency][0] !== 0,
-      buttons: await this.#readButtons(),
     };
   }
 
-  async #readButtons() {
-    const slot = SINGLE_PRESS_SLOT;
+  /** Action codes for [left, right]. */
+  async #readButtons(slot) {
     return (await this.#query([OP.button, slot], [OP.button, slot])).slice(1, 3);
   }
 

@@ -55,6 +55,17 @@ input[type=radio]:checked::after {
 }
 .switch:checked { background: var(--good); }
 .switch:checked::after { translate: 21px; }
+.row.scene { color: var(--text); text-align: left; }
+.scene small { display: block; color: var(--muted); font-size: .8125rem; }
+.scene[aria-pressed=true]::after {
+  content: ""; flex: none; width: 8px; height: 14px; margin: 0 7px 4px 0; rotate: 45deg;
+  border: solid var(--accent); border-width: 0 2.5px 2.5px 0;
+}
+.gesture { padding: 12px 16px 4px; }
+.gesture + .gesture { border-top: 1px solid var(--line); }
+.gesture > div { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.gesture label { display: flex; align-items: center; gap: 8px; min-height: 44px; color: var(--muted); font-size: .875rem; }
+.gesture select { flex: 1; min-width: 0; font-size: 16px; color: var(--text); text-align: left; }
 select {
   min-height: 34px; border: 0; background: none; color: var(--muted); font: inherit; text-align: right;
 }

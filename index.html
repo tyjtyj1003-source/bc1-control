@@ -7,8 +7,8 @@
 <meta name="color-scheme" content="light dark">
 <title>BC1 Control</title>
 <link rel="icon" href="icon.png">
-<link rel="stylesheet" href="style.css?v=2">
-<script type="module" src="app.js?v=2"></script>
+<link rel="stylesheet" href="style.css?v=3">
+<script type="module" src="app.js?v=3"></script>
 </head>
 <body>
 <main>
@@ -36,6 +36,12 @@
     </section>
 
     <fieldset>
+      <legend>Scenes</legend>
+      <div class="card" id="scenes"></div>
+      <button type="button" id="save-scene">Save current settings to a scene</button>
+    </fieldset>
+
+    <fieldset>
       <legend>Equalizer</legend>
       <div class="card" id="eq"></div>
     </fieldset>
@@ -50,11 +56,8 @@
     </fieldset>
 
     <fieldset>
-      <legend>Single press</legend>
-      <div class="card">
-        <label>Left<select id="button-0"></select></label>
-        <label>Right<select id="button-1"></select></label>
-      </div>
+      <legend>Buttons</legend>
+      <div class="card" id="gestures"></div>
     </fieldset>
 
     <fieldset>
@@ -70,7 +73,7 @@
   </div>
 
   <details id="log">
-    <summary>Connection log (version 2)</summary>
+    <summary>Connection log (version 3)</summary>
     <textarea id="log-text" readonly rows="10" aria-label="Connection log"></textarea>
     <button type="button" id="copy-log">Copy log</button>
   </details>
@@ -84,6 +87,15 @@
     <p id="dialog-text"></p>
     <button class="primary" value="yes" id="dialog-yes"></button>
     <button value="no">Cancel</button>
+  </form>
+</dialog>
+
+<dialog id="save-dialog" aria-labelledby="save-title">
+  <form method="dialog">
+    <h2 id="save-title">Save to which scene?</h2>
+    <p id="save-text"></p>
+    <div id="save-choices"></div>
+    <button value="">Cancel</button>
   </form>
 </dialog>
 </body>

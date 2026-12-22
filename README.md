@@ -15,7 +15,9 @@ It also works in Chrome and Edge on a computer with Bluetooth.
 ## What it does
 
 - Shows battery and firmware.
-- Sets the EQ preset, bass boost, low latency and the single-press action.
+- Sets the EQ preset, bass boost and low latency.
+- Applies a scene (Music, Game or Calls) with one tap. You can save your own settings to a scene.
+- Sets the action for single press, double press, triple press, and press and hold, per earbud.
 - Plays a sound to find an earbud.
 
 It releases the earbuds when you leave the page. A preset replaces a custom EQ, and only the Baseus
@@ -23,7 +25,7 @@ app can select the custom EQ again.
 
 ## Privacy
 
-The page has no server, no tracking and no storage. Its security policy blocks network requests from
+The page has no server and no tracking. It stores only your scenes, in your browser. Its security policy blocks network requests from
 its code. Bluetooth works only after you select your earbuds.
 
 ## Credits
